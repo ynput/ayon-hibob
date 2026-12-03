@@ -248,12 +248,17 @@ def get_ayon_holidays(
     page = 1
     limit = 1000
     event_filter = {
+        "operator": "and",
         "conditions": [
+            {
+                "key": f"data.{HIBOB_ID_KEY}",
+                "operator": "notnull",
+            },
             {
                 "key": f"data.{HIBOB_ID_KEY}",
                 "operator": "ne",
                 "value": "",
-            }
+            },
         ]
     }
     now_date = datetime.datetime.now()
@@ -275,12 +280,15 @@ def get_ayon_holidays(
             break
 
         for event in events:
+            # Skip events not created by HiBob sync
+            hibob_id = (event.get("data") or {}).get(HIBOB_ID_KEY)
+            if not hibob_id:
+                continue
             for resource in event["resources"]:
                 resource_id = resource["id"]
                 email = email_by_resource_id.get(resource_id)
                 if not email:
                     continue
-                hibob_id = event["data"][HIBOB_ID_KEY]
                 holidays_by_email[email].append(
                     HolidayItem.from_ayon(
                         start=event["startTime"],
