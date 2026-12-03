@@ -40,6 +40,7 @@ class HolidayItem:
         name: str,
         hibob_id: str | None,
         ayon_id: str | None,
+        scenario_id: str | None = None,
     ) -> None:
         if isinstance(start, str):
             start = arrow.get(start)
@@ -51,6 +52,7 @@ class HolidayItem:
         self.name = name
         self.hibob_id = hibob_id
         self.ayon_id = ayon_id
+        self.scenario_id = scenario_id
         self.processed = False
 
     def set_processed(self):
@@ -71,8 +73,16 @@ class HolidayItem:
         name: str,
         ayon_id: str,
         hibob_id: str | None,
+        scenario_id: str | None = None,
     ) -> "HolidayItem":
-        return cls(start, end, name, hibob_id=hibob_id, ayon_id=ayon_id)
+        return cls(
+            start,
+            end,
+            name,
+            hibob_id=hibob_id,
+            ayon_id=ayon_id,
+            scenario_id=scenario_id,
+        )
 
     def __repr__(self) -> str:
         s = self.start.format("YYYY-MM-DD")
@@ -231,8 +241,15 @@ def get_hibob_holidays(
 
 def get_ayon_holidays(
     resource_id_by_email: dict[str, str],
+    live_scenario_id: str,
     planner_api: PlannerAPI,
 ) -> dict[str, list[HolidayItem]]:
+    """Get HiBob holidays from the live scenario.
+
+    Planner returns events of the scenario and global events (without
+    scenario). Global events were created by older versions of the
+    service and are moved to the live scenario during sync.
+    """
     email_by_resource_id = {
         resource_id: email
         for email, resource_id in resource_id_by_email.items()
@@ -269,6 +286,7 @@ def get_ayon_holidays(
             start_time=start_date.isoformat(),
             end_time=end_date.isoformat(),
             event_types={"absence"},
+            scenario_id=live_scenario_id,
             resource_ids=resource_ids,
             event_filter=event_filter,
             page=page,
@@ -296,6 +314,7 @@ def get_ayon_holidays(
                         name=event["label"],
                         ayon_id=event["id"],
                         hibob_id=hibob_id,
+                        scenario_id=event.get("scenarioId"),
                     )
                 )
 
@@ -307,6 +326,7 @@ def get_ayon_holidays(
 def create_new_holiday(
     hibob_holiday: HolidayItem,
     resource_id: str,
+    live_scenario_id: str,
     planner_api: PlannerAPI,
 ) -> HolidayItem:
     event_id = ayon_api.utils.create_entity_id()
@@ -315,6 +335,7 @@ def create_new_holiday(
         end_time=hibob_holiday.end.isoformat(),
         label=hibob_holiday.name,
         event_type="absence",
+        scenario_id=live_scenario_id,
         data={
             HIBOB_ID_KEY: hibob_holiday.hibob_id
         },
@@ -327,6 +348,7 @@ def create_new_holiday(
         name=hibob_holiday.name,
         hibob_id=hibob_holiday.hibob_id,
         ayon_id=event_id,
+        scenario_id=live_scenario_id,
     )
     return ayon_holiday
 
@@ -334,13 +356,16 @@ def create_new_holiday(
 def update_holiday(
     hibob_holiday: HolidayItem,
     ayon_holiday: HolidayItem,
+    live_scenario_id: str,
     planner_api: PlannerAPI,
 ) -> None:
     ayon_holiday.name = hibob_holiday.name
+    ayon_holiday.scenario_id = live_scenario_id
 
     planner_api.update_booking_event(
         ayon_holiday.ayon_id,
         label=hibob_holiday.name,
+        scenario_id=live_scenario_id,
         start_time=hibob_holiday.start.isoformat(),
         end_time=hibob_holiday.end.isoformat(),
         data={
@@ -375,6 +400,11 @@ def sync_holidays():
         )
 
     planner_api = PlannerAPI(planner_version)
+    live_scenario_id = planner_api.get_live_scenario_id()
+    if not live_scenario_id:
+        raise MissingInfoError(
+            "Failed to find live scenario in planner."
+        )
 
     ignored_policy_types = (
         addon_settings["sync_config"]["ignored_policy_types"]
@@ -415,7 +445,7 @@ def sync_holidays():
 
     log.info("Preparing holidays from AYON")
     ayon_holidays: dict[str, list[HolidayItem]] = get_ayon_holidays(
-        resource_id_by_email, planner_api
+        resource_id_by_email, live_scenario_id, planner_api
     )
 
     updated_counter = 0
@@ -465,14 +495,23 @@ def sync_holidays():
                 log.debug(
                     f"Holiday {same_ayon_holiday} is already in AYON"
                 )
-                # Update name if is different
-                if hibob_holiday.name != same_ayon_holiday.name:
+                # Update name if is different or move it to live scenario
+                if (
+                    hibob_holiday.name != same_ayon_holiday.name
+                    or same_ayon_holiday.scenario_id != live_scenario_id
+                ):
                     log.debug(
-                        f"Updating event name {hibob_holiday.name}"
-                        f" -> {same_ayon_holiday.name}"
+                        f"Updating event {same_ayon_holiday}"
+                        f" name '{same_ayon_holiday.name}'"
+                        f" -> '{hibob_holiday.name}'"
+                        f" scenario '{same_ayon_holiday.scenario_id}'"
+                        f" -> '{live_scenario_id}'"
                     )
                     update_holiday(
-                        hibob_holiday, same_ayon_holiday, planner_api
+                        hibob_holiday,
+                        same_ayon_holiday,
+                        live_scenario_id,
+                        planner_api,
                     )
                     updated_counter += 1
                 same_ayon_holiday.set_processed()
@@ -484,7 +523,7 @@ def sync_holidays():
                     f"Creating new holiday in AYON {hibob_holiday}"
                 )
                 ayon_holiday = create_new_holiday(
-                    hibob_holiday, resource_id, planner_api
+                    hibob_holiday, resource_id, live_scenario_id, planner_api
                 )
                 ayon_user_holidays.append(ayon_holiday)
                 ayon_holiday.set_processed()
@@ -501,7 +540,7 @@ def sync_holidays():
                     f" {ayon_holiday}->{hibob_holiday}"
                 )
                 update_holiday(
-                    hibob_holiday, ayon_holiday, planner_api
+                    hibob_holiday, ayon_holiday, live_scenario_id, planner_api
                 )
                 ayon_holiday.set_processed()
                 updated_counter += 1

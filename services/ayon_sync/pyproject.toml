@@ -1,6 +1,6 @@
 [project]
 name = "ayon-hibob-sync"
-version = "1.0.1"
+version = "1.0.2"
 description = ""
 authors = [{name = "Ynput s.r.o.", email ="info@ynput.io"}]
 dependencies = [
