@@ -244,11 +244,14 @@ def get_ayon_holidays(
     live_scenario_id: str,
     planner_api: PlannerAPI,
 ) -> dict[str, list[HolidayItem]]:
-    """Get HiBob holidays from the live scenario.
+    """Get HiBob holidays that should be synced into the live scenario.
 
-    Planner returns events of the scenario and global events (without
-    scenario). Global events were created by older versions of the
-    service and are moved to the live scenario during sync.
+    Events are searched in all scenarios because older versions of the
+    service did not set a scenario, and planner can copy events between
+    scenarios. For each HiBob id are used all events visible in the live
+    scenario (live or without scenario), so duplicates there are removed.
+    If there is none, one event from another scenario is used and moved
+    to the live scenario during sync. Other events are left untouched.
     """
     email_by_resource_id = {
         resource_id: email
@@ -258,8 +261,9 @@ def get_ayon_holidays(
     if not resource_ids:
         return {}
 
-    holidays_by_email = {
-        email: []
+    # email -> hibob id -> holidays
+    holidays_by_hibob_id: dict[str, dict[str, list[HolidayItem]]] = {
+        email: collections.defaultdict(list)
         for email in resource_id_by_email
     }
     page = 1
@@ -286,7 +290,6 @@ def get_ayon_holidays(
             start_time=start_date.isoformat(),
             end_time=end_date.isoformat(),
             event_types={"absence"},
-            scenario_id=live_scenario_id,
             resource_ids=resource_ids,
             event_filter=event_filter,
             page=page,
@@ -307,7 +310,7 @@ def get_ayon_holidays(
                 email = email_by_resource_id.get(resource_id)
                 if not email:
                     continue
-                holidays_by_email[email].append(
+                holidays_by_hibob_id[email][hibob_id].append(
                     HolidayItem.from_ayon(
                         start=event["startTime"],
                         end=event["endTime"],
@@ -320,6 +323,20 @@ def get_ayon_holidays(
 
         if len(events) < limit:
             break
+
+    holidays_by_email: dict[str, list[HolidayItem]] = {}
+    for email, holidays_by_id in holidays_by_hibob_id.items():
+        email_holidays = holidays_by_email.setdefault(email, [])
+        for holidays in holidays_by_id.values():
+            visible_in_live = [
+                holiday
+                for holiday in holidays
+                if holiday.scenario_id in (None, live_scenario_id)
+            ]
+            if visible_in_live:
+                email_holidays.extend(visible_in_live)
+            else:
+                email_holidays.append(holidays[0])
     return holidays_by_email
 
 
