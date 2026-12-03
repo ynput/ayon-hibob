@@ -375,20 +375,42 @@ def update_holiday(
     ayon_holiday: HolidayItem,
     live_scenario_id: str,
     planner_api: PlannerAPI,
-) -> None:
-    ayon_holiday.name = hibob_holiday.name
-    ayon_holiday.scenario_id = live_scenario_id
+) -> bool:
+    """Update matched AYON holiday to match HiBob holiday.
 
-    planner_api.update_booking_event(
-        ayon_holiday.ayon_id,
-        label=hibob_holiday.name,
-        scenario_id=live_scenario_id,
-        start_time=hibob_holiday.start.isoformat(),
-        end_time=hibob_holiday.end.isoformat(),
-        data={
-            HIBOB_ID_KEY: hibob_holiday.hibob_id
-        },
-    )
+    Holiday data (name, dates, HiBob id) and scenario are handled
+    separately, only changed values are sent in one request.
+
+    Returns:
+        bool: True if the AYON event was changed.
+
+    """
+    changes: dict[str, Any] = {}
+    if (
+        hibob_holiday.name != ayon_holiday.name
+        or hibob_holiday != ayon_holiday
+        or hibob_holiday.hibob_id != ayon_holiday.hibob_id
+    ):
+        changes.update({
+            "label": hibob_holiday.name,
+            "start_time": hibob_holiday.start.isoformat(),
+            "end_time": hibob_holiday.end.isoformat(),
+            "data": {HIBOB_ID_KEY: hibob_holiday.hibob_id},
+        })
+
+    if ayon_holiday.scenario_id != live_scenario_id:
+        changes["scenario_id"] = live_scenario_id
+
+    if not changes:
+        return False
+
+    planner_api.update_booking_event(ayon_holiday.ayon_id, **changes)
+    ayon_holiday.name = hibob_holiday.name
+    ayon_holiday.start = hibob_holiday.start
+    ayon_holiday.end = hibob_holiday.end
+    ayon_holiday.hibob_id = hibob_holiday.hibob_id
+    ayon_holiday.scenario_id = live_scenario_id
+    return True
 
 
 def remove_holiday(
@@ -512,24 +534,13 @@ def sync_holidays():
                 log.debug(
                     f"Holiday {same_ayon_holiday} is already in AYON"
                 )
-                # Update name if is different or move it to live scenario
-                if (
-                    hibob_holiday.name != same_ayon_holiday.name
-                    or same_ayon_holiday.scenario_id != live_scenario_id
+                if update_holiday(
+                    hibob_holiday,
+                    same_ayon_holiday,
+                    live_scenario_id,
+                    planner_api,
                 ):
-                    log.debug(
-                        f"Updating event {same_ayon_holiday}"
-                        f" name '{same_ayon_holiday.name}'"
-                        f" -> '{hibob_holiday.name}'"
-                        f" scenario '{same_ayon_holiday.scenario_id}'"
-                        f" -> '{live_scenario_id}'"
-                    )
-                    update_holiday(
-                        hibob_holiday,
-                        same_ayon_holiday,
-                        live_scenario_id,
-                        planner_api,
-                    )
+                    log.debug(f"Updated holiday {same_ayon_holiday}")
                     updated_counter += 1
                 same_ayon_holiday.set_processed()
 
@@ -556,11 +567,11 @@ def sync_holidays():
                     "Updating holiday in AYON"
                     f" {ayon_holiday}->{hibob_holiday}"
                 )
-                update_holiday(
+                if update_holiday(
                     hibob_holiday, ayon_holiday, live_scenario_id, planner_api
-                )
+                ):
+                    updated_counter += 1
                 ayon_holiday.set_processed()
-                updated_counter += 1
 
             # Just append multiintersection item to the end of queue
             elif not only_intersecting_with_multiple:
