@@ -241,17 +241,13 @@ def get_hibob_holidays(
 
 def get_ayon_holidays(
     resource_id_by_email: dict[str, str],
-    live_scenario_id: str,
     planner_api: PlannerAPI,
 ) -> dict[str, list[HolidayItem]]:
-    """Get HiBob holidays that should be synced into the live scenario.
+    """Get HiBob holidays from AYON from all scenarios.
 
-    Events are searched in all scenarios because older versions of the
-    service did not set a scenario, and planner can copy events between
-    scenarios. For each HiBob id are used all events visible in the live
-    scenario (live or without scenario), so duplicates there are removed.
-    If there is none, one event from another scenario is used and moved
-    to the live scenario during sync. Other events are left untouched.
+    Scenario is not used to find events, older versions of the service
+    did not set it. Matched events are moved to the live scenario
+    during sync.
     """
     email_by_resource_id = {
         resource_id: email
@@ -261,9 +257,8 @@ def get_ayon_holidays(
     if not resource_ids:
         return {}
 
-    # email -> hibob id -> holidays
-    holidays_by_hibob_id: dict[str, dict[str, list[HolidayItem]]] = {
-        email: collections.defaultdict(list)
+    holidays_by_email: dict[str, list[HolidayItem]] = {
+        email: []
         for email in resource_id_by_email
     }
     page = 1
@@ -310,7 +305,7 @@ def get_ayon_holidays(
                 email = email_by_resource_id.get(resource_id)
                 if not email:
                     continue
-                holidays_by_hibob_id[email][hibob_id].append(
+                holidays_by_email[email].append(
                     HolidayItem.from_ayon(
                         start=event["startTime"],
                         end=event["endTime"],
@@ -323,20 +318,6 @@ def get_ayon_holidays(
 
         if len(events) < limit:
             break
-
-    holidays_by_email: dict[str, list[HolidayItem]] = {}
-    for email, holidays_by_id in holidays_by_hibob_id.items():
-        email_holidays = holidays_by_email.setdefault(email, [])
-        for holidays in holidays_by_id.values():
-            visible_in_live = [
-                holiday
-                for holiday in holidays
-                if holiday.scenario_id in (None, live_scenario_id)
-            ]
-            if visible_in_live:
-                email_holidays.extend(visible_in_live)
-            else:
-                email_holidays.append(holidays[0])
     return holidays_by_email
 
 
@@ -484,7 +465,7 @@ def sync_holidays():
 
     log.info("Preparing holidays from AYON")
     ayon_holidays: dict[str, list[HolidayItem]] = get_ayon_holidays(
-        resource_id_by_email, live_scenario_id, planner_api
+        resource_id_by_email, planner_api
     )
 
     updated_counter = 0
