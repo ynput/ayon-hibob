@@ -23,6 +23,22 @@ class PlannerAPI:
     def __init__(self, version: str) -> None:
         self.version = version
 
+    def get_scenarios(self, project_name: str | None = None) -> list[dict]:
+        endpoint = self._get_endpoint("scenarios")
+        if project_name:
+            endpoint = f"{endpoint}?project_name={project_name}"
+        response = ayon_api.get(endpoint)
+        response.raise_for_status()
+        return response.data
+
+    def get_live_scenario_id(
+        self, project_name: str | None = None
+    ) -> str | None:
+        for scenario in self.get_scenarios(project_name):
+            if scenario.get("isLive"):
+                return scenario["id"]
+        return None
+
     def get_resources(
         self,
         resource_ids: Iterable[str] | None = None,
