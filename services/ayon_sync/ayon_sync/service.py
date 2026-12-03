@@ -248,6 +248,7 @@ def get_ayon_holidays(
     page = 1
     limit = 1000
     event_filter = {
+        "operator": "and",
         "conditions": [
             {
                 "key": f"data.{HIBOB_ID_KEY}",
