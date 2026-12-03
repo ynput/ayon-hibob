@@ -1,6 +1,6 @@
 name = "hibob"
 title = "HiBob"
-version = "1.1.3+dev"
+version = "1.2.0"
 
 services = {
     "ayon_sync": {"image": "ynput/ayon-hibob-sync:1.0.2"},
